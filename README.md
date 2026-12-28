@@ -8,7 +8,7 @@ An open dataset of judgments from 25 Indian High Courts, scraped from the [eCour
 - **License**: [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/) — free to use, share, and adapt with attribution
 - **Storage & transfer**: sponsored by AWS
 - **Size**: 19.4M judgments, ~1.43 TiB of S3 tar archives across all years. See [STATS.md](STATS.md) for a breakdown by court and year.
-- **Not everything is included**: orders that forbid publication are left out and listed. See [Withheld judgments](#withheld-judgments).
+- **Some orders are withheld**: courts have forbidden publication of certain orders, so we remove and list them. **If you have a copy of this dataset, please remove them from it too.** See [Withheld judgments](#withheld-judgments).
 - **Collaborate / ask questions**: [Discord](https://discord.gg/mQhghxCRJU)
 
 > **Please scrape responsibly.** The eCourts portal is a public service — avoid high-concurrency scraping and be considerate of the maintainers. If you just want the data, use the AWS Open Data link above instead of running the scraper.
@@ -114,11 +114,17 @@ SELECT year, bench, withheld_reason, count(*) FROM judgments WHERE withheld GROU
 
 3. Remove what you derived from them: search indexes, embeddings, summaries and
    public pages. If your site links to our PDFs, those links now return an error.
-4. Check the list again whenever you refresh your copy.
+4. Do this again whenever you refresh your copy. Orders are added to the list as
+   we find them, and archives are cleaned in batches, sometimes later than the
+   individual files.
+
+If you publish these judgments in an app, search engine or model, please also
+check for this kind of notice yourself before showing an order.
 
 **Limits:** new PDFs are checked automatically for known wording. Scanned PDFs
-without text and unusual wording can be missed, and older data is still being
-checked court by court. An order that is not on the list is not certified as safe
+without text and unusual wording can be missed. Of the data published before
+December 2026, only Bombay High Court adoption and guardianship cases, and cases
+with "minor" in the title, have been checked so far. An order that is not on the list is not certified as safe
 to republish.
 
 **To report an order that should not be public,** contact the maintainers

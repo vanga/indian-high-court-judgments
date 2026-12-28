@@ -95,3 +95,23 @@ python scripts/withheld_registry.py review WITHHELD_ID --status confirmed --by I
 that its flagged row is removed.
 
 Flagged rows are always rebuilt from the register: never edit them by hand.
+
+## To do: scan all courts and years
+
+The December 2026 scan covered 23,448 Bombay High Court orders: case types GP,
+IAP, FAP, JO and IGP, and titles containing "minor". It found 347 orders, all in
+one bench. Everything else published before the pipeline check went live is
+unchecked.
+
+- [ ] Finish the tar archives of the orders found so far (`apply`)
+- [ ] Scan every PDF of all 25 courts and all years, not only likely case types.
+      Read the tar archives rather than millions of single objects, and run it on
+      a machine in `ap-south-1`
+- [ ] Include the 464 Bombay orders whose PDF was not at the expected path
+- [ ] OCR or list for review the PDFs that have no text
+- [ ] Look for other wording, including Hindi and regional languages, and review
+      a sample from each court before trusting a count of zero
+- [ ] Import matches as `proposed`, review them, then `copy`, `plan`, `individual`
+      and `apply`
+- [ ] Do the same for the Supreme Court and district court datasets
+- [ ] Update the "Limits" paragraph in the README as courts are completed
