@@ -55,23 +55,28 @@ of this Order shall be uploaded on any public domain or portal without this
 Court's express permission." We withhold those orders, and publish a list so
 that a deliberate omission can be told apart from missing data.
 
-**What is left out:** the PDF, its raw metadata JSON, and everything in its
-metadata that identifies the case, including the case's row in
+**What is left out:** the PDF, its raw metadata JSON, its details in the metadata
+(title, date, judge, link and so on), and the case's row in
 `parquet_case_details`. Being about a minor or another sensitive subject is not
 enough on its own to withhold an order.
 
 **How to see what is withheld:** each withheld order keeps a row in the normal
-`metadata/parquet/` files, in the court, year and bench it belongs to, with
-`withheld = true`:
+`metadata/parquet/` files, in the court, year and bench it belongs to:
 
 | Column | In a withheld row |
 |---|---|
 | `withheld` | `true`. It is `false` or null for every other row |
+| `cnr` | The case the order belongs to |
 | `withheld_reason` | Reason code, e.g. `court_restriction`: the order itself forbids publication |
-| `withheld_id` | Random ID; quote it when asking about an entry |
 | `withheld_on` | Date it was removed, or kept out |
+| `withheld_id` | Random ID; quote it when asking about an entry |
 | `pdf_sha256` | SHA-256 of PDFs that used to be public; empty if never published |
-| `cnr`, `title`, `decision_date`, `pdf_link` and the rest | null, because any of these would lead people to the restricted order |
+| `title`, `decision_date`, `pdf_link` and the rest | null |
+
+The same orders are together in one file, `metadata/withheld/withheld.parquet`.
+Totals and the meaning of each reason are in `metadata/withheld/withheld.json`.
+The CNRs are there so that you can remove these orders. Please do not use them to
+find or republish the orders.
 
 ```sql
 -- DuckDB. union_by_name is needed: older files do not have these columns yet.
@@ -82,41 +87,39 @@ CREATE VIEW judgments AS SELECT * FROM read_parquet(
 -- Only judgments you can open
 SELECT * FROM judgments WHERE withheld IS NOT TRUE;
 
--- What is missing, and why
-SELECT year, bench, withheld_reason, count(*) FROM judgments WHERE withheld GROUP BY ALL;
+-- Everything that is withheld
+SELECT * FROM 's3://indian-high-court-judgments/metadata/withheld/withheld.parquet';
 ```
 
-**If your code expects every row to have a `cnr` or `pdf_link`,** add the
-`withheld IS NOT TRUE` filter. The same orders are also in one small file,
-`metadata/withheld/withheld.json`, with totals and the meaning of each reason.
+**If your code expects every row to have a `pdf_link` or `decision_date`,** add
+the `withheld IS NOT TRUE` filter.
 
-**If you keep a copy of this dataset, please remove these orders from it too:**
+**If you keep a copy of this dataset, or publish anything built from it, please
+remove these orders too:**
 
-1. Re-run your `aws s3 sync` for `data/tar/`, `metadata/tar/` and
-   `metadata/parquet/`. Affected archives are rewritten under the same name, so
-   the sync replaces your old copy. Then remove archives that are no longer in
-   the bucket, because older daily archives were merged and deleted and may still
-   contain withheld orders. `aws s3 sync --delete` does this, but it deletes
-   everything in that folder that is not in the bucket, so use it only on a
-   folder that holds nothing else.
-2. Delete PDFs you have extracted or stored elsewhere. Match them by hash:
+1. Find the cases you hold that have a withheld order:
 
-   ```python
-   import hashlib, json, pathlib
-
-   # aws s3 cp s3://indian-high-court-judgments/metadata/withheld/withheld.json . --no-sign-request
-   listed = json.load(open("withheld.json"))["withheld"]
-   hashes = {h for row in listed for h in row["pdf_sha256"]}
-   for pdf in pathlib.Path("my-pdfs").rglob("*.pdf"):
-       if hashlib.sha256(pdf.read_bytes()).hexdigest() in hashes:
-           print(pdf)  # withheld: delete it, and anything derived from it
+   ```sql
+   SELECT mine.* FROM my_judgments AS mine
+   SEMI JOIN 's3://indian-high-court-judgments/metadata/withheld/withheld.parquet' USING (cnr);
    ```
 
-3. Remove what you derived from them: search indexes, embeddings, summaries and
-   public pages. If your site links to our PDFs, those links now return an error.
-4. Do this again whenever you refresh your copy. Orders are added to the list as
-   we find them, and archives are cleaned in batches, sometimes later than the
-   individual files.
+   A case can also have orders that are not withheld. Those still have a normal
+   row in `metadata/parquet/`. If you cannot tell which order is meant, remove all
+   orders of that case.
+2. Delete the PDF and everything derived from it: public pages, search index
+   entries, embeddings and summaries. Return 404 or 410 for removed pages.
+3. If you mirror the bucket, re-run your `aws s3 sync` for `data/tar/`,
+   `metadata/tar/` and `metadata/parquet/`. Affected archives are rewritten under
+   the same name, so the sync replaces your old copy. Then remove archives that
+   are no longer in the bucket, because older daily archives were merged and
+   deleted and may still contain withheld orders. `aws s3 sync --delete` does
+   this, but it deletes everything in that folder that is not in the bucket, so
+   use it only on a folder that holds nothing else.
+4. PDFs stored without a CNR can be matched by their SHA-256 in `pdf_sha256`.
+5. Repeat this whenever you refresh your copy, and replace your copy of the list
+   each time: orders are added as we find them, and released ones are dropped.
+   Archives are cleaned in batches, sometimes later than the individual files.
 
 If you publish these judgments in an app, search engine or model, please also
 check for this kind of notice yourself before showing an order.
@@ -132,7 +135,7 @@ privately with the court, case number and reason. Please do not open a public
 issue or post it on Discord, because that would publicise the case. We cannot
 remove copies held by others or on the court's own portal.
 
-The bucket also has a `robots.txt` asking search engines not to index files.
+The bucket also has a `robots.txt` asking search engines not to crawl files.
 Maintainers: see [docs/withheld-judgments.md](docs/withheld-judgments.md).
 
 ## Court codes

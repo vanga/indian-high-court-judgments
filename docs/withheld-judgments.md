@@ -11,15 +11,19 @@ is recorded.
 
 | | Private register | Public row |
 |---|---|---|
-| Where | `WITHHELD_REGISTRY`: a private S3 bucket (or a local path for testing) | flagged rows in the dataset's `metadata.parquet`, repeated in `metadata/withheld/withheld.json` |
-| Identifies the case | yes: CNR, date, filenames, evidence | no |
-| Contents | reason, evidence, source, status, reviewer | `withheld`, `withheld_id`, `withheld_reason`, court, bench, year, `withheld_on`, `pdf_sha256` |
+| Where | `WITHHELD_REGISTRY`: a private S3 bucket (or a local path for testing) | flagged rows in the dataset's `metadata.parquet`, repeated in `metadata/withheld/withheld.parquet` |
+| Identifies the case | yes: CNR, date, filenames, evidence | by CNR only |
+| Contents | reason, evidence, source, status, reviewer | `withheld`, `cnr`, `withheld_id`, `withheld_reason`, court, bench, year, `withheld_on`, `pdf_sha256` |
 
-The public row tells users that an order is missing on purpose, and why. It
-leaves out the CNR, date, title and filename because any of those leads straight
-to the case. `withheld_id` is random; it lets a maintainer find the private
-record when someone asks about a row. `pdf_sha256` lets people who already hold a
-copy recognise it and tells nobody else anything.
+The public row tells users that an order is missing on purpose, and why. It gives
+the CNR so that people who hold a copy can find and remove the order: a list they
+cannot match does not get orders removed. The date, title and filename stay out;
+a title can name a child or another protected person. Publishing a CNR cannot be
+undone, because the bucket is copied by others. `withheld_id` is random; it lets a
+maintainer find the private record when someone asks about a row. `pdf_sha256`
+matches PDFs that are stored without a CNR.
+
+`metadata/withheld/withheld.json` has only totals and the meaning of each reason.
 
 An order is announced only once `withheld_on` is set, that is, after its public
 copies are gone. Announcing earlier would point at files that can still be

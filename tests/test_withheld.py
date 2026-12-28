@@ -106,15 +106,16 @@ class RegistryTest(unittest.TestCase):
 
 
 class PublicViewTest(unittest.TestCase):
-    def test_public_row_has_nothing_identifying(self):
+    def test_public_row_identifies_the_order_only_by_cnr(self):
         row = public_row(record())
         self.assertEqual(
             set(row),
-            {"withheld", "withheld_id", "withheld_reason", "court_code", "bench", "year",
+            {"withheld", "cnr", "withheld_id", "withheld_reason", "court_code", "bench", "year",
              "withheld_on", "pdf_sha256"},
         )
+        self.assertEqual(row["cnr"], CNR)
         text = json.dumps(row)
-        for secret in (CNR, "2024-01-02", "ticket-1", "Privacy", "AB"):
+        for secret in ("2024-01-02", "ticket-1", "Privacy", "AB"):
             self.assertNotIn(secret, text)
 
 

@@ -43,10 +43,10 @@ the supported runnable scraper.
 ### Withheld judgments
 
 Orders that forbid publication are left out on purpose. Each one keeps a row in
-`metadata/parquet/` with `withheld = true` and a `withheld_reason`; the fields
-that would identify the case (`cnr`, `title`, `decision_date`, `pdf_link` and
-others) are null. Filter with `withheld IS NOT TRUE` to get only judgments you
-can open. The same list is in `metadata/withheld/withheld.json`.
+`metadata/parquet/` with `withheld = true`, its `cnr` and a `withheld_reason`;
+the other case details (`title`, `decision_date`, `pdf_link` and so on) are null.
+Filter with `withheld IS NOT TRUE` to get only judgments you can open. The same
+list is in `metadata/withheld/withheld.parquet`.
 
 If you keep a copy of this dataset, please remove these orders from it as well.
 See [Withheld judgments](../../README.md#withheld-judgments) for how.

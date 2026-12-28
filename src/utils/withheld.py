@@ -8,10 +8,9 @@ users could not tell a withheld order from a gap in coverage.
 Two views of the same fact are kept apart:
 
 * the private register says exactly which order is withheld, why, and on whose
-  decision. It identifies the case, so it must never reach the public bucket;
-* the public row (``public_row``) says that one order is withheld from a
-  court/year/bench partition and why, with a random id and nothing that
-  identifies the case.
+  decision, with the evidence. It must never reach the public bucket;
+* the public row (``public_row``) gives the CNR and the reason, so that people
+  who hold a copy can find and remove the order. Nothing else about the case.
 
 withheld_gate.py applies the register in the pipeline. See
 docs/withheld-judgments.md.
@@ -146,11 +145,13 @@ def public_row(record: WithheldRecord) -> Dict:
     """The only form of a record that may be published.
 
     Built from an explicit list of fields, so a field added to WithheldRecord
-    later stays private unless someone adds it here. CNR, date, title, filename
-    and evidence are left out because any of them leads to the case.
+    later stays private unless someone adds it here. The CNR is published so
+    that holders of a copy can match it. Date, title, filename and evidence are
+    not: a title can name a child or another protected person.
     """
     return {
         "withheld": True,
+        "cnr": record.cnr,
         "withheld_id": record.withheld_id,
         "withheld_reason": record.reason,
         "court_code": record.court_code,

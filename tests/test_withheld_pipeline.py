@@ -14,7 +14,7 @@ from scripts.remove_withheld import Remover, partitions
 from src.utils import withheld_gate
 from src.utils.withheld import RegistryError, RegistryStore, WithheldRecord, WithheldRegistry
 from src.utils import s3_utils
-from src.utils.withheld_gate import WithheldGate, flag_rows, public_list, publish_withheld
+from src.utils.withheld_gate import WithheldGate, flag_rows, public_list, public_summary, publish_withheld
 
 CNR, OTHER = "HCBM020000012024", "HCBM020000022024"
 NAME, KEEP = f"{CNR}_1_2024-01-02", f"{OTHER}_1_2024-01-02"
@@ -115,7 +115,8 @@ class GateTest(TempRegistry):
         for ext in (".pdf", ".json"):
             self.assertEqual(self.store.get_file(f"files/{saved.withheld_id}/{NAME}{ext}"), NAME.encode())
         self.assertEqual((len(published[0][0]), published[0][1]), (1, [("27_1", 2024, "newos")]))
-        self.assertNotIn(CNR, json.dumps(published))
+        self.assertEqual(published[0][0][0]["cnr"], CNR)
+        self.assertNotIn(NAME, json.dumps(published))
 
     def test_registered_order_is_withheld_without_reading_the_pdf(self):
         gate = self.gate(record())
@@ -153,9 +154,13 @@ class GateTest(TempRegistry):
 
     def test_public_list_is_empty_until_removed(self):
         reg = WithheldRegistry([record(), record(cnr=OTHER, withheld_on="2026-12-28", published_sha256=["ab"])])
-        body = public_list(reg)
-        self.assertEqual([r["pdf_sha256"] for r in json.loads(body)["withheld"]], [["ab"]])
-        self.assertNotIn(b"HCBM", body)
+        rows = pq.read_table(io.BytesIO(public_list(reg))).to_pylist()
+        self.assertEqual([(r["cnr"], r["court_code"], r["pdf_sha256"]) for r in rows], [(OTHER, "27~1", ["ab"])])
+        summary = public_summary(reg)
+        self.assertEqual(json.loads(summary)["total"], 1)
+        self.assertNotIn(OTHER.encode(), summary)
+        empty = pq.read_table(io.BytesIO(public_list(WithheldRegistry())))
+        self.assertEqual((empty.num_rows, "cnr" in empty.column_names), (0, True))
 
 
 class FlaggedRowsTest(unittest.TestCase):
@@ -180,8 +185,9 @@ class FlaggedRowsTest(unittest.TestCase):
         rows = self.rows()
         self.assertEqual([r["withheld"] for r in rows], [False, True, True])
         self.assertEqual({r["court_code"] for r in rows}, {"27~1"})
-        self.assertEqual([r["cnr"] for r in rows], ["C", None, None])
-        self.assertNotIn(b"HCBM", self.s3.log[self.KEY][-1][1])
+        self.assertEqual([r["cnr"] for r in rows], ["C", *(r.cnr for r in sorted(self.records, key=lambda r: r.withheld_id))])
+        for r in rows[1:]:
+            self.assertEqual((r["title"], r["pdf_link"]), (None, None))
         self.publish([self.records[0], self.records[1].model_copy(update={"status": "released"})])
         self.assertEqual([r["withheld"] for r in self.rows()], [False, True])
 
@@ -217,7 +223,7 @@ class FlaggedRowsTest(unittest.TestCase):
             identities = s3_utils.get_existing_judgment_identities_from_parquet(2024, "27_1", "newos")
         rows = self.rows()
         self.assertEqual(sorted((str(r["cnr"]), r["withheld"]) for r in rows),
-                         [("C", False), ("D", False), ("None", True), ("None", True)])
+                         sorted([("C", False), ("D", False), (CNR, True), (OTHER, True)]))
         self.assertEqual(sorted(r["pdf_sha256"] or [] for r in rows if r["withheld"]), [[], ["ab"]])
         self.assertEqual({i[0] for i in identities}, {"C", "D"})
 

@@ -32,7 +32,8 @@ from src.utils.withheld import (
 
 logger = logging.getLogger(__name__)
 
-PUBLIC_LIST_KEY = "metadata/withheld/withheld.json"
+PUBLIC_LIST_KEY = "metadata/withheld/withheld.parquet"
+PUBLIC_SUMMARY_KEY = "metadata/withheld/withheld.json"
 _WEB_NAME_RE = re.compile(r"^([A-Z]{4}\d{12})_[^_]+_(\d{4}-\d{2}-\d{2})$")
 
 
@@ -61,21 +62,49 @@ def private_file_key(record: WithheldRecord, filename: str) -> str:
 
 
 def public_list(registry: WithheldRegistry) -> bytes:
-    """All withheld orders in one small file, with totals and reasons.
+    """All withheld orders in one parquet file.
 
-    A convenience copy: the same orders are flagged rows in the metadata
-    parquet files.
+    A convenience copy, so that nobody has to scan every partition: the same
+    orders are flagged rows in the metadata parquet files.
     """
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    schema = pa.schema(
+        [
+            ("cnr", pa.string()),
+            ("court_code", pa.string()),
+            ("year", pa.int32()),
+            ("bench", pa.string()),
+            ("withheld_reason", pa.string()),
+            ("withheld_on", pa.string()),
+            ("withheld_id", pa.string()),
+            ("pdf_sha256", pa.list_(pa.string())),
+        ]
+    )
     rows = sorted(
         registry.public_rows(),
         key=lambda r: (r["court_code"], r["year"], r["bench"], r["withheld_id"]),
     )
+    # 27~1, as in the metadata files.
+    rows = [
+        {**{n: r[n] for n in schema.names}, "court_code": from_s3_format(r["court_code"])}
+        for r in rows
+    ]
+    buffer = io.BytesIO()
+    pq.write_table(pa.Table.from_pylist(rows, schema=schema), buffer, compression="snappy")
+    return buffer.getvalue()
+
+
+def public_summary(registry: WithheldRegistry) -> bytes:
+    """Totals and the meaning of each reason, without the orders themselves."""
     document = {
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "about": "Judgments deliberately left out of this dataset. See the README.",
+        "list": PUBLIC_LIST_KEY,
+        "total": len(registry.announced()),
         "reasons": REASONS,
         "summary": registry.public_summary(),
-        "withheld": rows,
     }
     return (json.dumps(document, indent=2) + "\n").encode("utf-8")
 
@@ -92,6 +121,7 @@ def flag_rows(table, records: Iterable[WithheldRecord]):
     schema = pa.schema(
         [
             ("court_code", pa.large_string()),
+            ("cnr", pa.large_string()),
             ("withheld", pa.bool_()),
             ("withheld_id", pa.large_string()),
             ("withheld_reason", pa.large_string()),
@@ -118,7 +148,7 @@ def flag_rows(table, records: Iterable[WithheldRecord]):
         ).empty_table()
     if "withheld" in table.column_names:
         table = table.filter(pc.invert(pc.fill_null(table.column("withheld"), False)))
-        table = table.drop_columns([n for n in schema.names if n != "court_code" and n in table.column_names])
+        table = table.drop_columns([n for n in schema.names if n not in ("court_code", "cnr") and n in table.column_names])
     table = table.append_column("withheld", pa.array([False] * table.num_rows, pa.bool_()))
     return pa.concat_tables([table, flagged], promote_options="permissive")
 
@@ -152,6 +182,10 @@ def publish_withheld(
         )
     s3_client.put_object(
         Bucket=bucket, Key=PUBLIC_LIST_KEY, Body=public_list(registry),
+        ContentType="application/octet-stream",
+    )
+    s3_client.put_object(
+        Bucket=bucket, Key=PUBLIC_SUMMARY_KEY, Body=public_summary(registry),
         ContentType="application/json",
     )
 

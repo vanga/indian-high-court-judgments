@@ -87,7 +87,7 @@ def read_updated_at_from_index(s3, bucket, key):
 def _build_parquet_dedupe_key_frame(df):
     """Build a stable dedupe key for parquet rows (see _logical_dedupe_key).
 
-    Rows for withheld orders have no cnr, date or pdf_link, so without a key of
+    Rows for withheld orders have no date or pdf_link, so without a key of
     their own they would all count as duplicates of each other.
     """
     key = _logical_dedupe_key(df)
@@ -444,8 +444,9 @@ def get_existing_judgment_identities_from_parquet(
         response = s3_client.get_object(Bucket=S3_BUCKET, Key=parquet_key)
         data = response["Body"].read()
         df = pd.read_parquet(io.BytesIO(data))
-        # Withheld rows have no identity to match on.
-        df = df[df["cnr"].notna()]
+        # Withheld rows stand for orders we do not have; the gate handles those.
+        if "withheld" in df.columns:
+            df = df[~df["withheld"].eq(True)]
     except Exception:
         return set()
 
