@@ -85,6 +85,19 @@ def read_updated_at_from_index(s3, bucket, key):
 
 
 def _build_parquet_dedupe_key_frame(df):
+    """Build a stable dedupe key for parquet rows (see _logical_dedupe_key).
+
+    Rows for withheld orders have no cnr, date or pdf_link, so without a key of
+    their own they would all count as duplicates of each other.
+    """
+    key = _logical_dedupe_key(df)
+    if "withheld_id" not in df.columns:
+        return key
+    withheld_id = df["withheld_id"].astype("string").fillna("")
+    return key.where(withheld_id == "", "withheld:" + withheld_id)
+
+
+def _logical_dedupe_key(df):
     """Build a stable dedupe key for parquet rows.
 
     Prefer `cnr + decision_date` when present. CNR identifies the case, while
@@ -431,6 +444,8 @@ def get_existing_judgment_identities_from_parquet(
         response = s3_client.get_object(Bucket=S3_BUCKET, Key=parquet_key)
         data = response["Body"].read()
         df = pd.read_parquet(io.BytesIO(data))
+        # Withheld rows have no identity to match on.
+        df = df[df["cnr"].notna()]
     except Exception:
         return set()
 
@@ -1263,6 +1278,12 @@ def create_and_upload_parquet_files(
                     combined_data, sibling_keys
                 )
                 print(f"New parquet file with {len(combined_data)} records")
+
+            # Flag column of the withheld rows written by withheld_gate.
+            if "withheld" in combined_data.columns:
+                combined_data["withheld"] = combined_data["withheld"].eq(True)
+            else:
+                combined_data["withheld"] = False
 
             # Save combined data to final parquet file
             combined_data.to_parquet(combined_parquet_path, index=False)

@@ -51,6 +51,7 @@ from src.utils.s3_utils import (
     upload_single_file_to_s3,
     write_scraped_through_date,
 )
+from src.utils.withheld_gate import WithheldGate
 from src.utils.refetch_utils import (
     OUTCOME_ERROR,
     OUTCOME_REFETCHED,
@@ -64,6 +65,9 @@ from src.utils.refetch_utils import (
 
 
 S3_ENABLED = False
+# Keeps orders that forbid publication out of the public bucket. Loaded once per
+# run; an upload without it fails instead of publishing unchecked files.
+WITHHELD_GATE: Optional[WithheldGate] = None
 DAILY_UPDATE_BUFFER_DAYS = 14
 TASK_DOWNLOAD_ATTEMPTS = 3
 # Tolerance for transient task failures before failing the whole run. Failed
@@ -1180,6 +1184,13 @@ def filter_metadata_files_by_existing_identity(
     return new_files
 
 
+def _withheld_gate() -> WithheldGate:
+    global WITHHELD_GATE
+    if WITHHELD_GATE is None:
+        WITHHELD_GATE = WithheldGate.from_env()
+    return WITHHELD_GATE
+
+
 def _upload_court_to_s3(court_code, end_date, scraped_through=None):
     """
     Scan local files for a court, diff against S3, and upload.
@@ -1217,6 +1228,18 @@ def _upload_court_to_s3(court_code, end_date, scraped_through=None):
     print(
         f"Found {len(target_benches)} benches for court {court_code}: {', '.join(target_benches)}"
     )
+
+    # Before anything is grouped or uploaded: move orders that must not be
+    # published out of the local tree. Raises rather than letting them through.
+    gate = _withheld_gate()
+    for bench in target_benches:
+        bench_path = Path(f"data/court/cnrorders/{bench}")
+        if bench_path.exists():
+            gate.withhold_local_files(
+                [*bench_path.glob("**/*.pdf"), *bench_path.glob("**/*.json")],
+                court_code_underscore,
+                bench,
+            )
 
     print(f"Scanning local files to identify year partitions...")
     years_in_local_files = set()
@@ -1628,6 +1651,14 @@ def _upload_refetched_to_s3(tracker: RefetchTracker):
             continue
         files = [Path(r.local_path) for r in results]
         try:
+            withheld = _withheld_gate().withhold_local_files(
+                [*files, *(f.with_suffix(".json") for f in files)], court_code, bench
+            )
+            if withheld:
+                results = [r for r in results if Path(r.local_path).exists()]
+                files = [Path(r.local_path) for r in results]
+                if not files:
+                    continue
             failed = [
                 f
                 for f in files
@@ -1703,13 +1734,15 @@ class Downloader:
             "session_expire_events": 0,
             "errormsg_events": 0,
             "refetch_skipped": 0,
+            "withheld": 0,
         }
 
     def _log_task_summary(self):
         logger.info(
             "Task summary: court=%s from=%s to=%s pages=%s results=%s downloaded=%s "
             "skip_s3=%s skip_local=%s metadata_only=%s no_download=%s parse_failures=%s "
-            "row_errors=%s session_refreshes=%s session_expire=%s api_errors=%s",
+            "row_errors=%s session_refreshes=%s session_expire=%s api_errors=%s "
+            "withheld=%s",
             self.court_code,
             self.task.from_date,
             self.task.to_date,
@@ -1725,6 +1758,7 @@ class Downloader:
             self.task_stats["session_refreshes"],
             self.task_stats["session_expire_events"],
             self.task_stats["errormsg_events"],
+            self.task_stats["withheld"],
         )
 
     def _results_exist_in_search_response(self, res_dict):
@@ -1834,6 +1868,13 @@ class Downloader:
                 f"task: {self.task}"
             )
             return "parse_failure"
+
+        # Known withheld orders are not fetched again. Only the filename is known
+        # here; the upload gate also checks CNR + date and the PDF text.
+        if WITHHELD_GATE is not None and WITHHELD_GATE.registry.match(
+            filename=pdf_fragment
+        ):
+            return "refetch_skipped" if self.task.refetch is not None else "withheld"
 
         if self.task.refetch is not None:
             return self.process_refetch_row(html, pdf_fragment, row_pos)
@@ -2547,6 +2588,11 @@ Examples:
             print("INFO: PDF compression enabled")
     else:
         print("INFO: PDF compression disabled (--no-compress-pdfs)")
+
+    if S3_ENABLED and not args.fetch_dates:
+        # Fail before scraping, not hours later at the first upload.
+        WITHHELD_GATE = WithheldGate.from_env()
+        print(f"INFO: {len(WITHHELD_GATE.registry.active())} withheld order(s) will be skipped")
 
     # Handle different modes
     if args.refetch_list:

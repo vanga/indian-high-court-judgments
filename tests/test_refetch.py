@@ -8,7 +8,7 @@ import unittest
 from contextlib import ExitStack
 from datetime import date
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import download
 from src.models import IndexFileV2, IndexPart
@@ -357,6 +357,14 @@ class RefetchTrackerTests(unittest.TestCase):
 
 
 class RefetchUploadTests(TempCwdTestCase):
+    def setUp(self):
+        gate = Mock()
+        gate.withhold_local_files.return_value = []
+        gate.registry.match.return_value = None
+        gate_patch = patch.object(download, "WITHHELD_GATE", gate)
+        gate_patch.start()
+        self.addCleanup(gate_patch.stop)
+
     def _refetched_tracker(self):
         tracker = RefetchTracker([parse_refetch_key(BOMBAY_KEY)[0]])
         path = Path("data") / BOMBAY_FRAGMENT
@@ -408,6 +416,12 @@ class RefetchUploadTests(TempCwdTestCase):
 
 class RunRefetchTests(TempCwdTestCase):
     def setUp(self):
+        gate = Mock()
+        gate.withhold_local_files.return_value = []
+        gate.registry.match.return_value = None
+        gate_patch = patch.object(download, "WITHHELD_GATE", gate)
+        gate_patch.start()
+        self.addCleanup(gate_patch.stop)
         super().setUp()
         Path("list.csv").write_text(
             "bucket,key,bytes\n"

@@ -1,0 +1,92 @@
+# Withheld judgments
+
+Some orders forbid publication, for example: "No part of this Order shall be
+uploaded on any public domain or portal without this Court's express
+permission." These are withheld from the dataset. This page describes how that
+is recorded.
+
+`README.md` has the version for dataset users; this page is for maintainers.
+
+## Two records, kept apart
+
+| | Private register | Public row |
+|---|---|---|
+| Where | `WITHHELD_REGISTRY`: a private S3 bucket (or a local path for testing) | flagged rows in the dataset's `metadata.parquet`, repeated in `metadata/withheld/withheld.json` |
+| Identifies the case | yes: CNR, date, filenames, evidence | no |
+| Contents | reason, evidence, source, status, reviewer | `withheld`, `withheld_id`, `withheld_reason`, court, bench, year, `withheld_on`, `pdf_sha256` |
+
+The public row tells users that an order is missing on purpose, and why. It
+leaves out the CNR, date, title and filename because any of those leads straight
+to the case. `withheld_id` is random; it lets a maintainer find the private
+record when someone asks about a row. `pdf_sha256` lets people who already hold a
+copy recognise it and tells nobody else anything.
+
+An order is announced only once `withheld_on` is set, that is, after its public
+copies are gone. Announcing earlier would point at files that can still be
+downloaded.
+
+Never commit the register or put it in a public bucket. An S3 save is refused
+unless the bucket blocks all public access.
+
+## Reasons
+
+| Code | Meaning |
+|---|---|
+| `court_restriction` | The order itself forbids publication |
+| `court_direction` | A separate court or registry direction requires removal |
+| `protected_identity` | The order identifies a person whose identity is protected by law |
+| `removal_request` | A removal request was reviewed and accepted |
+
+## Rules
+
+- `proposed` (found, not reviewed) and `confirmed` are both blocked. `released`
+  is published again.
+- An order matches by filename, or by CNR and decision date, because the web and
+  mobile sources use different filenames.
+- `scope: case` withholds every order of a CNR. Use it when other orders or
+  titles of the same case reveal what the restricted order protects.
+- If the register cannot be read, loading fails. A pipeline must stop then, not
+  carry on as if nothing were blocked.
+- The detector finding nothing does not prove an order is safe: scanned PDFs
+  have no text, and courts may use other wording.
+
+## In the pipeline
+
+`download.py --sync-s3` loads the register before scraping. A listed filename is
+not fetched. Before each upload, `WithheldGate` checks every local file against
+the register and searches the text of new PDFs for a restriction. A match is
+copied to `files/<withheld_id>/` in the private bucket, added as `proposed`,
+deleted locally and announced. Any failure stops that court's upload.
+
+The mobile importer (`mobile/hc_ingest.py` in the district-court repository)
+applies the same register. It leaves new finds in `inbox/` in the private
+bucket; run `scripts/withheld_registry.py inbox`, then `publish`, to add them.
+
+## Removing published orders
+
+```bash
+export WITHHELD_REGISTRY=s3://indian-court-judgments-withheld/registry/withheld-registry.json
+python scripts/remove_withheld.py copy                     # private copies and hashes
+python scripts/remove_withheld.py plan --output plan.csv   # review this first
+python scripts/remove_withheld.py apply --yes              # permanent
+```
+
+Make sure the daily sync is not running and that the pipeline block is live
+first. `apply` rewrites archives under the same name so that `aws s3 sync`
+replaces them in mirrors, then deletes old versions by version ID. Objects it
+rewrites are backed up under `backup/` in the private bucket.
+
+Afterwards, ask Google to drop the URLs with its outdated-content tool, and tell
+known mirrors to refresh.
+
+## Reviewing
+
+```bash
+python scripts/withheld_registry.py summary
+python scripts/withheld_registry.py review WITHHELD_ID --status confirmed --by INITIALS
+```
+
+`released` lets a later run publish the order again. Run `publish` afterwards so
+that its flagged row is removed.
+
+Flagged rows are always rebuilt from the register: never edit them by hand.

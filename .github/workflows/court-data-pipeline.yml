@@ -48,6 +48,8 @@ jobs:
 
       - name: Install dependencies
         run: |
+          # pdftotext reads each new PDF to find orders that forbid publication
+          sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
@@ -66,6 +68,9 @@ jobs:
 
       - name: Run court data pipeline
         env:
+          # Private register of orders that must not be published. See
+          # docs/withheld-judgments.md. The run fails if it cannot be read.
+          WITHHELD_REGISTRY: s3://indian-court-judgments-withheld/registry/withheld-registry.json
           INPUT_COURT_CODE: ${{ github.event.inputs.court_code }}
           INPUT_START_DATE: ${{ github.event.inputs.start_date }}
           INPUT_END_DATE: ${{ github.event.inputs.end_date }}

@@ -2,6 +2,8 @@
 
 > **Snapshot as of November 23, 2026.** These numbers are a point-in-time view generated from S3 `metadata.index.json` and `data.index.json` records, with S3 tar archive object bytes from the same audit. Daily scraping adds new judgments continuously, so the totals below will drift.
 
+> Orders that forbid publication are withheld and removed from the dataset, so some totals below include orders that are no longer available. Current withheld counts per court and year are in `metadata/withheld/withheld.json`. See [Withheld judgments](README.md#withheld-judgments).
+
 ## Totals
 
 | | |

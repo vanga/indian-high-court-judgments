@@ -52,6 +52,10 @@ S3 tar archives split at 1 GB per part. `s3_utils.py` handles this automatically
 
 `download.py --refetch-list` replaces placeholder PDFs by adding a `part-*-refetch.tar` and moving the names in `data.index.json`; the older part keeps the stale member and lists it in `superseded_files`. A name's authoritative copy is the part whose `files` lists it (without the index: last part wins). See `docs/placeholder-pdf-refetch.md`.
 
+### Withheld judgments
+
+Orders that forbid publication must never reach the public bucket. `--sync-s3` needs `WITHHELD_REGISTRY` (private S3 URI) and `pdftotext` on PATH, and fails without them; do not make either optional. Everything uploaded must first pass `WithheldGate.withhold_local_files`. Never print CNRs or filenames of withheld orders (CI logs are public) and never commit the register. The bucket is versioned and old versions are public, so removal means deleting by version ID: use `scripts/remove_withheld.py`. See `docs/withheld-judgments.md`.
+
 ### Ghostscript dependency
 
 PDF compression requires `gs` (Ghostscript) on PATH. The `--compress` flag silently skips compression if `gs` is not found.

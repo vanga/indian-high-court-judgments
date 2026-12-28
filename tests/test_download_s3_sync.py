@@ -6,7 +6,7 @@ import unittest
 from contextlib import ExitStack
 from datetime import date
 from pathlib import Path
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 import requests
 import urllib3
@@ -16,6 +16,12 @@ import download
 
 class UploadCourtToS3Tests(unittest.TestCase):
     def setUp(self):
+        gate = Mock()
+        gate.withhold_local_files.return_value = []
+        gate.registry.match.return_value = None
+        gate_patch = patch.object(download, "WITHHELD_GATE", gate)
+        gate_patch.start()
+        self.addCleanup(gate_patch.stop)
         self.tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmpdir.cleanup)
         self.prev_cwd = os.getcwd()
@@ -329,6 +335,12 @@ class ResumeCursorTests(unittest.TestCase):
     """
 
     def setUp(self):
+        gate = Mock()
+        gate.withhold_local_files.return_value = []
+        gate.registry.match.return_value = None
+        gate_patch = patch.object(download, "WITHHELD_GATE", gate)
+        gate_patch.start()
+        self.addCleanup(gate_patch.stop)
         self.tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmpdir.cleanup)
         self.prev_cwd = os.getcwd()

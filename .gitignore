@@ -179,3 +179,8 @@ cython_debug/
 # Placeholder PDF audit / re-fetch outputs
 placeholder-pdfs*.csv
 refetch-report*.csv
+
+# Withheld-judgment register: identifies restricted cases, never commit
+withheld-registry*
+withheld-files/
+confirmed_notices*.csv

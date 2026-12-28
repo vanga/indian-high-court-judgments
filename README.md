@@ -8,6 +8,7 @@ An open dataset of judgments from 25 Indian High Courts, scraped from the [eCour
 - **License**: [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/) — free to use, share, and adapt with attribution
 - **Storage & transfer**: sponsored by AWS
 - **Size**: 19.4M judgments, ~1.43 TiB of S3 tar archives across all years. See [STATS.md](STATS.md) for a breakdown by court and year.
+- **Not everything is included**: orders that forbid publication are left out and listed. See [Withheld judgments](#withheld-judgments).
 - **Collaborate / ask questions**: [Discord](https://discord.gg/mQhghxCRJU)
 
 > **Please scrape responsibly.** The eCourts portal is a public service — avoid high-concurrency scraping and be considerate of the maintainers. If you just want the data, use the AWS Open Data link above instead of running the scraper.
@@ -45,6 +46,88 @@ aws s3 sync s3://indian-high-court-judgments/data/tar/ ./data/tar/ \
 ```
 
 Avoid syncing `data/pdf/` or `metadata/json/` for bulk use unless you specifically need individual objects. The tar and parquet layouts are the intended bulk-download interfaces.
+
+## Withheld judgments
+
+This dataset does not contain every judgment on the portal **on purpose**. Some
+orders forbid publication, for example adoption orders that end with: "No part
+of this Order shall be uploaded on any public domain or portal without this
+Court's express permission." We withhold those orders, and publish a list so
+that a deliberate omission can be told apart from missing data.
+
+**What is left out:** the PDF, its raw metadata JSON, and everything in its
+metadata that identifies the case, including the case's row in
+`parquet_case_details`. Being about a minor or another sensitive subject is not
+enough on its own to withhold an order.
+
+**How to see what is withheld:** each withheld order keeps a row in the normal
+`metadata/parquet/` files, in the court, year and bench it belongs to, with
+`withheld = true`:
+
+| Column | In a withheld row |
+|---|---|
+| `withheld` | `true`. It is `false` or null for every other row |
+| `withheld_reason` | Reason code, e.g. `court_restriction`: the order itself forbids publication |
+| `withheld_id` | Random ID; quote it when asking about an entry |
+| `withheld_on` | Date it was removed, or kept out |
+| `pdf_sha256` | SHA-256 of PDFs that used to be public; empty if never published |
+| `cnr`, `title`, `decision_date`, `pdf_link` and the rest | null, because any of these would lead people to the restricted order |
+
+```sql
+-- DuckDB. union_by_name is needed: older files do not have these columns yet.
+CREATE VIEW judgments AS SELECT * FROM read_parquet(
+  's3://indian-high-court-judgments/metadata/parquet/year=2024/court=27_1/*/*.parquet',
+  union_by_name = true, hive_partitioning = true);
+
+-- Only judgments you can open
+SELECT * FROM judgments WHERE withheld IS NOT TRUE;
+
+-- What is missing, and why
+SELECT year, bench, withheld_reason, count(*) FROM judgments WHERE withheld GROUP BY ALL;
+```
+
+**If your code expects every row to have a `cnr` or `pdf_link`,** add the
+`withheld IS NOT TRUE` filter. The same orders are also in one small file,
+`metadata/withheld/withheld.json`, with totals and the meaning of each reason.
+
+**If you keep a copy of this dataset, please remove these orders from it too:**
+
+1. Re-run your `aws s3 sync` for `data/tar/`, `metadata/tar/` and
+   `metadata/parquet/`. Affected archives are rewritten under the same name, so
+   the sync replaces your old copy. Then remove archives that are no longer in
+   the bucket, because older daily archives were merged and deleted and may still
+   contain withheld orders. `aws s3 sync --delete` does this, but it deletes
+   everything in that folder that is not in the bucket, so use it only on a
+   folder that holds nothing else.
+2. Delete PDFs you have extracted or stored elsewhere. Match them by hash:
+
+   ```python
+   import hashlib, json, pathlib
+
+   # aws s3 cp s3://indian-high-court-judgments/metadata/withheld/withheld.json . --no-sign-request
+   listed = json.load(open("withheld.json"))["withheld"]
+   hashes = {h for row in listed for h in row["pdf_sha256"]}
+   for pdf in pathlib.Path("my-pdfs").rglob("*.pdf"):
+       if hashlib.sha256(pdf.read_bytes()).hexdigest() in hashes:
+           print(pdf)  # withheld: delete it, and anything derived from it
+   ```
+
+3. Remove what you derived from them: search indexes, embeddings, summaries and
+   public pages. If your site links to our PDFs, those links now return an error.
+4. Check the list again whenever you refresh your copy.
+
+**Limits:** new PDFs are checked automatically for known wording. Scanned PDFs
+without text and unusual wording can be missed, and older data is still being
+checked court by court. An order that is not on the list is not certified as safe
+to republish.
+
+**To report an order that should not be public,** contact the maintainers
+privately with the court, case number and reason. Please do not open a public
+issue or post it on Discord, because that would publicise the case. We cannot
+remove copies held by others or on the court's own portal.
+
+The bucket also has a `robots.txt` asking search engines not to index files.
+Maintainers: see [docs/withheld-judgments.md](docs/withheld-judgments.md).
 
 ## Court codes
 
