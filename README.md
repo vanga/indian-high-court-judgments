@@ -4,6 +4,20 @@
 
 An open dataset of judgments from 25 Indian High Courts, scraped from the [eCourts judgments portal](https://judgments.ecourts.gov.in). The dataset is synced daily via GitHub Actions.
 
+> [!IMPORTANT]
+> ## Direct links to individual PDF and JSON files no longer work
+>
+> **Since 28 December 2026, files under `data/pdf/` and `metadata/json/` can only be read with AWS credentials.** Opening one in a browser, or with `--no-sign-request`, returns `403 Forbidden`.
+>
+> **Still open to everyone, with no AWS account:** the tar archives (`data/tar/`, `metadata/tar/`), their index files, and the Parquet metadata.
+>
+> **What to do**
+> - **Bulk users:** nothing changes if you use the tar or Parquet files.
+> - **Apps and websites that link to our PDFs:** those links are now broken. Host your own copy from the tar archives, and [leave out withheld judgments](#withheld-judgments).
+> - **If you need single files:** use any AWS account whose user or role is allowed `s3:GetObject`, and drop `--no-sign-request`. See [Individual files](#individual-files).
+>
+> **Why:** these orders contain names, home addresses and other personal details, and direct links were putting them in search engine results.
+
 - **Download the dataset**: [AWS Open Data Registry](https://registry.opendata.aws/indian-high-court-judgments/)
 - **License**: [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/) — free to use, share, and adapt with attribution
 - **Storage & transfer**: sponsored by AWS
@@ -17,7 +31,7 @@ An open dataset of judgments from 25 Indian High Courts, scraped from the [eCour
 
 ## Downloading from S3
 
-The public bucket can be read without AWS credentials by passing `--no-sign-request` to the AWS CLI.
+The tar archives, index files and Parquet metadata can be read without AWS credentials by passing `--no-sign-request` to the AWS CLI. Individual PDF and JSON files [need credentials](#individual-files).
 
 Prefer these paths:
 
@@ -45,7 +59,15 @@ aws s3 sync s3://indian-high-court-judgments/data/tar/ ./data/tar/ \
   --no-sign-request
 ```
 
-Avoid syncing `data/pdf/` or `metadata/json/` for bulk use unless you specifically need individual objects. The tar and parquet layouts are the intended bulk-download interfaces.
+### Individual files
+
+Files under `data/pdf/` and `metadata/json/` need a request signed with AWS credentials. Any AWS account works, as long as your user or role is allowed `s3:GetObject`:
+
+```bash
+aws s3 cp s3://indian-high-court-judgments/data/pdf/year=2024/court=27_1/bench=<bench>/<file>.pdf .
+```
+
+Avoid syncing these two folders for bulk use. The tar and parquet layouts are the intended bulk-download interfaces, and they need no account.
 
 ## Withheld judgments
 
@@ -135,7 +157,9 @@ privately with the court, case number and reason. Please do not open a public
 issue or post it on Discord, because that would publicise the case. We cannot
 remove copies held by others or on the court's own portal.
 
-The bucket also has a `robots.txt` asking search engines not to crawl files.
+The bucket's `robots.txt` asks search engines not to crawl it, except `data/pdf/` and
+`metadata/json/`. Those refuse requests without AWS credentials, and search engines
+need to see that refusal to drop old results.
 Maintainers: see [docs/withheld-judgments.md](docs/withheld-judgments.md).
 
 ## Court codes

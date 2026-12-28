@@ -7,7 +7,9 @@ filename. This script finds them so they can be re-fetched with
 ``python download.py --refetch-list <csv>``.
 
 Writes a CSV with columns bucket,key,bytes (plus search_date with
---resolve-dates). Reads the public bucket anonymously by default.
+--resolve-dates). Uses AWS credentials by default,
+because individual files cannot be read anonymously; --anonymous is enough for a
+size-only listing.
 
 Examples:
   # Size-only listing of one court
@@ -165,14 +167,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         ),
     )
     parser.add_argument(
-        "--signed",
+        "--anonymous",
         action="store_true",
-        help="Use AWS credentials instead of anonymous access",
+        help="List without AWS credentials (cannot read files)",
     )
     parser.add_argument("--output", required=True, help="CSV file to write")
     args = parser.parse_args(argv)
 
-    s3 = make_client(args.signed)
+    if args.anonymous and (args.verify_magic or args.resolve_dates):
+        parser.error("--verify-magic and --resolve-dates read files, which needs AWS credentials")
+
+    s3 = make_client(not args.anonymous)
     fields = ["bucket", "key", "bytes"] + (["search_date"] if args.resolve_dates else [])
     count = 0
     with open(args.output, "w", newline="", encoding="utf-8") as f:

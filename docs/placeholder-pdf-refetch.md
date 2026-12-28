@@ -37,7 +37,7 @@ python scripts/find_placeholder_pdfs.py --verify-magic --output placeholder-pdfs
 # narrower: --prefix data/pdf/year=2008/court=27_1/
 ```
 
-The bucket is read anonymously (pass `--signed` to use credentials). Without
+The bucket is read with AWS credentials (`--anonymous` allows a size-only list). Without
 `--verify-magic` the list is size-only (`< --max-bytes`, default 1024); with
 it, each candidate's first 8 bytes are read and real PDFs are dropped.
 `--resolve-dates` adds a `search_date` column (see "Which dates are searched").

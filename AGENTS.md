@@ -56,6 +56,10 @@ S3 tar archives split at 1 GB per part. `s3_utils.py` handles this automatically
 
 Orders that forbid publication must never reach the public bucket. `--sync-s3` needs `WITHHELD_REGISTRY` (private S3 URI) and `pdftotext` on PATH, and fails without them; do not make either optional. Everything uploaded must first pass `WithheldGate.withhold_local_files`. Never print CNRs or filenames of withheld orders (CI logs are public) and never commit the register. The bucket is versioned and old versions are public, so removal means deleting by version ID: use `scripts/remove_withheld.py`. See `docs/withheld-judgments.md`.
 
+### Individual files need signed requests
+
+The bucket policy refuses unsigned reads of `data/pdf/*` and `metadata/json/*` (statement `DenyUnsignedReadsOfIndividualFiles`). Tars, indexes, Parquet and listing stay anonymous. Use a normal `boto3.client("s3")` for individual files, not `UNSIGNED`. `robots.txt` must keep allowing those two folders, so that search engines see the 403 and drop old results.
+
 ### Ghostscript dependency
 
 PDF compression requires `gs` (Ghostscript) on PATH. The `--compress` flag silently skips compression if `gs` is not found.
