@@ -46,13 +46,10 @@ class VersionedS3:
 
     def get_object(self, Bucket, Key):
         version, body = self.log[Key][-1]
-        return {"ETag": version, "Body": io.BytesIO(body)}
+        return {"ETag": version, "Body": io.BytesIO(body), "ContentLength": len(body)}
 
-    def download_file(self, bucket, key, path):
-        Path(path).write_bytes(self.log[key][-1][1])
-
-    def upload_file(self, path, bucket, key, ExtraArgs=None):
-        self.put_object(bucket, key, Path(path).read_bytes())
+    def upload_fileobj(self, f, bucket, key, ExtraArgs=None):
+        self.put_object(bucket, key, f.read())
 
     def delete_objects(self, Bucket, Delete):
         for o in Delete["Objects"]:
@@ -274,6 +271,27 @@ class RemoverTest(TempRegistry):
         with self.assertRaises(Exception):
             self.remover.apply(self.part)
         self.assertEqual(self.s3.log, before)
+
+    def test_truncated_download_changes_nothing(self):
+        self.remover.copy_private(self.part.records[0], self.part)
+        before = {k: list(v) for k, v in self.s3.log.items()}
+        get = self.s3.get_object
+        short = lambda **kw: {**get(**kw), "ContentLength": 10**6}
+        with patch.object(self.s3, "get_object", short), self.assertRaises(RuntimeError):
+            self.remover.apply(self.part)
+        self.assertEqual(self.s3.log, before)
+
+    def test_individual_leaves_archives_for_apply(self):
+        self.remover.copy_private(self.part.records[0], self.part)
+        tars = {k: list(v) for k, v in self.s3.log.items() if "/tar/" in k}
+        self.remover.remove_individual(self.part)
+        self.assertEqual({k: v for k, v in self.s3.log.items() if "/tar/" in k}, tars)
+        plan = self.remover.plan(self.part)
+        self.assertEqual((plan["loose"], plan["tables"], len(plan["tars"])), ([], [], 4))
+        self.assertIsNotNone(self.part.records[0].withheld_on)
+        self.assertEqual(len(partitions(self.registry)), 1)  # apply still has work
+        self.remover.apply(self.part)
+        self.assertEqual(partitions(self.registry), [])
 
     def test_apply_removes_every_copy_and_version(self):
         self.remover.copy_private(self.part.records[0], self.part)

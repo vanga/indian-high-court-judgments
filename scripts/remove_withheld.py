@@ -3,9 +3,11 @@
 
     python scripts/remove_withheld.py copy             # private copies + hashes
     python scripts/remove_withheld.py plan             # list what would change
-    python scripts/remove_withheld.py apply --yes      # do it
+    python scripts/remove_withheld.py individual --yes # loose files + metadata rows
+    python scripts/remove_withheld.py apply --yes      # everything, incl. archives
 
-``plan`` changes nothing. ``apply`` works one court/year/bench at a time and can
+``plan`` changes nothing. ``individual`` is quick and leaves the tar archives,
+which still contain the orders until ``apply`` has run. ``apply`` works one court/year/bench at a time and can
 be repeated after a failure:
 
 1. check that every PDF has a verified private copy
@@ -27,7 +29,6 @@ import json
 import re
 import sys
 import tarfile
-import tempfile
 from collections import defaultdict
 from pathlib import Path
 
@@ -43,6 +44,23 @@ from src.utils.withheld_gate import (  # noqa: E402
 )
 
 PUBLIC_BUCKET = "indian-high-court-judgments"
+
+
+class _Counted:
+    """Reader that counts bytes, to detect a truncated download."""
+
+    def __init__(self, body):
+        self.body, self.count, self.head = body, 0, b""
+
+    def peek(self, n):
+        self.head = self.body.read(n)
+        return self.head
+
+    def read(self, n=-1):
+        head, self.head = self.head, b""
+        data = head + self.body.read(n - len(head) if n >= 0 else -1)
+        self.count += len(data)
+        return data
 
 
 class Partition:
@@ -68,7 +86,7 @@ class Partition:
 def partitions(registry):
     groups = defaultdict(list)
     for r in registry.active():
-        if not r.withheld_on:
+        if not r.archives_cleaned_on:
             if r.scope != "order":
                 raise SystemExit(f"{r.withheld_id}: scope=case removal is not supported yet")
             groups[(r.court_code, r.year, r.bench)].append(r)
@@ -93,10 +111,17 @@ class Remover:
         return out
 
     def loose_versions(self, part):
+        from concurrent.futures import ThreadPoolExecutor
+
         found = {}
-        for base in ("data/pdf/", "metadata/json/"):
-            for name in sorted(part.cnrs | part.stems):
-                for v in self.versions(f"{base}{part.path}{name}"):
+        prefixes = [
+            f"{base}{part.path}{name}"
+            for base in ("data/pdf/", "metadata/json/")
+            for name in sorted(part.cnrs | part.stems)
+        ]
+        with ThreadPoolExecutor(16) as pool:
+            for versions in pool.map(self.versions, prefixes):
+                for v in versions:
                     if part.covers(v[0]):
                         found[(v[0], v[1])] = v
         return sorted(found.values())
@@ -177,38 +202,53 @@ class Remover:
                 if digest not in record.published_sha256:
                     raise RuntimeError(f"no verified private copy for {record.withheld_id}; run copy")
 
-    def _backup(self, key, path=None, data=None):
-        self.store.put_file(f"backup/{today()}/{key}", data if data is not None else Path(path).read_bytes())
+    def _backup(self, key):
+        """Copy the current object to private storage before it is changed."""
+        name = f"backup/{today()}/{key}"
+        if self.store.is_s3:
+            self.s3.copy({"Bucket": self.bucket, "Key": key}, self.store.bucket, name)
+        else:
+            body = self.s3.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+            self.store.put_file(name, body)
 
     def rewrite_tar(self, part, key):
-        """Drop withheld members from one tar. Returns (removed, new size)."""
-        gz = key.endswith(".gz")
-        with tempfile.TemporaryDirectory() as d:
-            old, new = Path(d) / "old", Path(d) / "new"
-            self.s3.download_file(self.bucket, key, str(old))
-            with tarfile.open(old, "r:*") as t:
-                removed = sum(1 for m in t if part.covers(m.name))
-            if not removed:
-                return 0, old.stat().st_size
-            # part-mobile.tar is not always compressed as its name suggests.
-            gz = old.open("rb").read(2) == b"\x1f\x8b"
-            kept = 0
-            with tarfile.open(old, "r:*") as src, tarfile.open(new, "w:gz" if gz else "w") as dst:
-                for m in src:
-                    if part.covers(m.name):
-                        continue
-                    dst.addfile(m, src.extractfile(m) if m.isfile() else None)
-                    kept += 1
-            with tarfile.open(new, "r:*") as t:
-                names = t.getnames()
-            if len(names) != kept or any(map(part.covers, names)):
-                raise RuntimeError(f"rewritten {key} failed its check")
-            self._backup(key, path=old)
-            self.s3.upload_file(
-                str(new), self.bucket, key,
-                ExtraArgs={"ContentType": "application/x-tar.gz" if key.endswith(".gz") else "application/x-tar"},
-            )
-            return removed, new.stat().st_size
+        """Drop withheld members from one tar. Returns (removed, new size).
+
+        Streams from S3 into memory: parts are at most 1 GB and need no disk.
+        """
+        response = self.s3.get_object(Bucket=self.bucket, Key=key)
+        source = _Counted(response["Body"])
+        # part-mobile.tar is not always compressed as its name suggests.
+        gz = source.peek(2) == b"\x1f\x8b"
+        buffer = io.BytesIO()
+        removed = kept = 0
+        with tarfile.open(fileobj=source, mode="r|gz" if gz else "r|") as src, \
+             tarfile.open(fileobj=buffer, mode="w:gz" if gz else "w") as dst:
+            for m in src:
+                if part.covers(m.name):
+                    removed += 1
+                    continue
+                dst.addfile(m, src.extractfile(m) if m.isfile() else None)
+                kept += 1
+        while source.read(1 << 20):
+            pass
+        if source.count != response["ContentLength"]:
+            raise RuntimeError(f"{key} was not read completely")
+        if not removed:
+            return 0, source.count
+        buffer.seek(0)
+        with tarfile.open(fileobj=buffer, mode="r:*") as t:
+            names = t.getnames()
+        if len(names) != kept or any(map(part.covers, names)):
+            raise RuntimeError(f"rewritten {key} failed its check")
+        size = buffer.seek(0, io.SEEK_END)
+        buffer.seek(0)
+        self._backup(key)
+        self.s3.upload_fileobj(
+            buffer, self.bucket, key,
+            ExtraArgs={"ContentType": "application/x-tar.gz" if key.endswith(".gz") else "application/x-tar"},
+        )
+        return removed, size
 
     def _delete_versions(self, versions):
         items = [{"Key": v[0], "VersionId": v[1]} for v in versions]
@@ -219,10 +259,43 @@ class Remover:
             if result.get("Errors"):
                 raise RuntimeError(f"delete failed: {result['Errors'][:3]}")
 
-    def apply(self, part):
+    def clean_tables(self, part):
+        """Drop the rows from the parquet files, and the files' old versions."""
         import pyarrow as pa
         import pyarrow.parquet as pq
 
+        for prefix in self.shared_prefixes(part)[2:]:
+            for key, _, latest, _, marker in self.versions(prefix):
+                if not latest or marker or not key.endswith(".parquet"):
+                    continue
+                table = self._table(key)
+                mask = self._keep_mask(part, key, table)
+                if all(mask):
+                    continue
+                self._backup(key)
+                buffer = io.BytesIO()
+                pq.write_table(table.filter(pa.array(mask)), buffer, compression="snappy")
+                self.s3.put_object(
+                    Bucket=self.bucket, Key=key, Body=buffer.getvalue(),
+                    ContentType="application/octet-stream",
+                )
+                self.log(f"  {key}: removed {mask.count(False)} row(s)")
+        self._delete_old(self.shared_prefixes(part)[2:])
+
+    def _delete_old(self, prefixes):
+        self._delete_versions(
+            [v for p in prefixes for v in self.versions(p) if not v[2] or v[4]]
+        )
+
+    def remove_individual(self, part):
+        """Remove loose files and metadata rows; leave the tar archives."""
+        self.check_private(part)
+        self._delete_versions(self.loose_versions(part))
+        self.clean_tables(part)
+        for record in part.records:
+            record.withheld_on = record.withheld_on or today()
+
+    def apply(self, part):
         self.check_private(part)
         for kind in ("data", "metadata"):
             index_key, etag, index = self.index(part, kind)
@@ -246,7 +319,7 @@ class Remover:
                     p["size"] = sizes[p["name"]]
                     p["size_human"] = format_size(p["size"])
             if json.dumps(index) != before:
-                self._backup(index_key, data=before.encode())
+                self._backup(index_key)
                 index["file_count"] = sum(p["file_count"] for p in index["parts"])
                 index["tar_size"] = sum(p["size"] for p in index["parts"])
                 index["tar_size_human"] = format_size(index["tar_size"])
@@ -255,43 +328,27 @@ class Remover:
                     Bucket=self.bucket, Key=index_key, Body=json.dumps(index, indent=2).encode(),
                     ContentType="application/json", IfMatch=etag,
                 )
-        for prefix in self.shared_prefixes(part)[2:]:
-            for key, _, latest, _, marker in self.versions(prefix):
-                if not latest or marker or not key.endswith(".parquet"):
-                    continue
-                table = self._table(key)
-                mask = self._keep_mask(part, key, table)
-                if all(mask):
-                    continue
-                self._backup(key, data=self.s3.get_object(Bucket=self.bucket, Key=key)["Body"].read())
-                buffer = io.BytesIO()
-                pq.write_table(table.filter(pa.array(mask)), buffer, compression="snappy")
-                self.s3.put_object(
-                    Bucket=self.bucket, Key=key, Body=buffer.getvalue(),
-                    ContentType="application/octet-stream",
-                )
-                self.log(f"  {key}: removed {mask.count(False)} row(s)")
+        self.clean_tables(part)
         self._delete_versions(self.loose_versions(part))
-        self._delete_versions(
-            [v for p in self.shared_prefixes(part) for v in self.versions(p) if not v[2] or v[4]]
-        )
+        self._delete_old(self.shared_prefixes(part))
         left = self.plan(part)
         if left["loose"] or left["tars"] or left["tables"] or left["old_versions"]:
             raise RuntimeError(f"{part.path}: withheld data is still present after removal")
         for record in part.records:
-            record.withheld_on = today()
+            record.withheld_on = record.withheld_on or today()
+            record.archives_cleaned_on = today()
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["copy", "plan", "apply"])
+    parser.add_argument("command", choices=["copy", "plan", "individual", "apply"])
     parser.add_argument("--registry")
     parser.add_argument("--bucket", default=PUBLIC_BUCKET)
     parser.add_argument("--output", help="plan: also write every affected object version to this CSV")
-    parser.add_argument("--yes", action="store_true", help="required by apply")
+    parser.add_argument("--yes", action="store_true", help="required by individual and apply")
     args = parser.parse_args(argv)
-    if args.command == "apply" and not args.yes:
-        parser.error("apply permanently deletes public objects; pass --yes")
+    if args.command in ("individual", "apply") and not args.yes:
+        parser.error("this permanently deletes public objects; pass --yes")
 
     import boto3
 
@@ -321,7 +378,7 @@ def main(argv=None):
             rows += [("rewrite", k, "", True, s, False) for k, _, s in plan["tars"]]
             rows += [("rewrite", k, "", True, "", False) for k, _ in plan["tables"]]
         else:
-            remover.apply(part)
+            (remover.apply if args.command == "apply" else remover.remove_individual)(part)
             store.save(registry)
             publish_withheld(registry, s3, args.bucket, [(part.court, part.year, part.bench)])
     if args.output and args.command == "plan":

@@ -104,6 +104,9 @@ class WithheldRecord(BaseModel):
     # Date the order was gone from (or kept out of) the public bucket. Until it
     # is set the order is blocked but not announced as withheld.
     withheld_on: Optional[str] = None
+    # Date the order was also gone from the tar archives. Rewriting those moves
+    # a lot of data, so it can happen later than the individual files.
+    archives_cleaned_on: Optional[str] = None
     # SHA-256 of PDFs that were public before, so that people holding a copy
     # can recognise it. The hash means nothing to anyone without the file.
     published_sha256: List[str] = Field(default_factory=list)

@@ -68,8 +68,13 @@ bucket; run `scripts/withheld_registry.py inbox`, then `publish`, to add them.
 export WITHHELD_REGISTRY=s3://indian-court-judgments-withheld/registry/withheld-registry.json
 python scripts/remove_withheld.py copy                     # private copies and hashes
 python scripts/remove_withheld.py plan --output plan.csv   # review this first
-python scripts/remove_withheld.py apply --yes              # permanent
+python scripts/remove_withheld.py individual --yes         # loose files and metadata rows
+python scripts/remove_withheld.py apply --yes              # the rest: tar archives
 ```
+
+`individual` and `apply` delete permanently. `individual` takes minutes. `apply`
+downloads and re-uploads every affected archive, so run it from a machine with a
+fast connection. Until it has run, the orders are still inside the archives.
 
 Make sure the daily sync is not running and that the pipeline block is live
 first. `apply` rewrites archives under the same name so that `aws s3 sync`
