@@ -15,8 +15,8 @@ For bulk access, use the tar archives and parquet files. The bucket also exposes
  * Daily
 
 ### Structure of the data in the bucket
-    * data/pdf/year=2025/court=xyz/bench=xyz/judgment1.pdf,judgment2.pdf
-    * metadata/json/year=2025/court=xyz/bench=xyz/judgment1.json,judgment2.json
+    * data/pdf/year=2025/court=xyz/bench=xyz/judgment1.pdf,judgment2.pdf (AWS credentials needed, see Example usage below)
+    * metadata/json/year=2025/court=xyz/bench=xyz/judgment1.json,judgment2.json (AWS credentials needed)
     * metadata/parquet/year=2025/court=xyz/bench=xyz/metadata.parquet
     * metadata/tar/year=2025/court=xyz/bench=xyz/metadata.index.json
     * metadata/tar/year=2025/court=xyz/bench=xyz/<part_name>.tar.gz
